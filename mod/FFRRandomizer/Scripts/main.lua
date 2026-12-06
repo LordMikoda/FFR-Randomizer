@@ -3,7 +3,7 @@
 -- applies it in memory. Nothing on disk in the game changes, and removing this
 -- folder undoes everything.
 
-local MOD_VERSION = "1.0.4"
+local MOD_VERSION = "1.0.5b"
 local LOG_PREFIX = "[FFRRandomizer] "
 local CHECK_INTERVAL_MS = 3000
 
@@ -127,6 +127,13 @@ local ENCOUNTER_FIELDS = { "encountMinMovementLength", "encountMaxMovementLength
 local ENCOUNTER_SCALE = { normal = 1, half = 2, double = 0.5 }
 local ENEMY_CATEGORY = 2
 local BOSS_CATEGORY = 3
+-- Magic Pots (units 299 to 304, fights 9122 to 9133) are regular enemies that
+-- leave once you give them an item. That reaction is a passive (Ether
+-- Counter and its kin, plus Elixir Counter), so the enemy passive, weakness
+-- and status shuffles leave any unit holding one alone (reported on 1.0.4).
+local ITEM_COUNTER_PASSIVES = { [1261] = true, [1262] = true, [1263] = true, [1264] = true, [1265] = true,
+    [1271] = true }
+local MAGIC_POT_UNITS = { [299] = true, [300] = true, [301] = true, [302] = true, [303] = true, [304] = true }
 
 -- Boss fights that never swap, on top of the rules in shuffleBosses. The
 -- Twelve Arms fights run in chained phases, and Leviathan's and the Antlion's
@@ -649,6 +656,13 @@ local function addMapPatch(plan, family, row, field, mapKey, value)
     local patch = { family = family, row = row, field = field, value = value, mapKey = mapKey }
     plan.patchIndex[key] = patch
     table.insert(plan.patches, patch)
+end
+
+-- Sets a text field (an FText) to a plain string. Text patches are new in
+-- 1.0.5b and unproven, so applyPlan drops them all quietly if one fails.
+local function addTextPatch(plan, family, row, field, value)
+    addPatch(plan, family, row, field, value)
+    plan.patchIndex[table.concat({ family, row, "nil", "nil", field, "nil" }, "|")].text = true
 end
 
 local function addSpoiler(plan, section, line)
@@ -1575,6 +1589,44 @@ local function passiveName(id)
     return CHAOS_DATA.passives[id] or abilityName(id)
 end
 
+-- Units that react to an item (Magic Pots) keep their passives, weaknesses
+-- and statuses, or the item they ask for would do nothing.
+local function isItemCounterUnit(row)
+    if MAGIC_POT_UNITS[row.ID] then
+        return true
+    end
+    local ok, found = pcall(function()
+        for _, id in ipairs(arrayItems(row.passiveSkillList)) do
+            if ITEM_COUNTER_PASSIVES[id] then
+                return true
+            end
+        end
+        return false
+    end)
+    return ok and found
+end
+
+-- The game's own name for each passive, in the player's language, by ID.
+-- Names the game leaves in Japanese fall back to the mod's English list.
+local function gamePassiveNames(tables)
+    local names = {}
+    if tables.passives == nil then
+        return names
+    end
+    pcall(function()
+        tables.passives:ForEachRow(function(_, row)
+            local ok, text = pcall(function() return row.Name:ToString() end)
+            if ok and type(text) == "string" and text:match("%S") then
+                local japanese = text:find("[\227-\233]")
+                if not japanese or CHAOS_DATA.passives[row.ID] == nil then
+                    names[row.ID] = trim(text)
+                end
+            end
+        end)
+    end)
+    return names
+end
+
 -- Gear of one kind (Great Swords, Robes and so on) with the same stat keys
 -- trades whole stat sets, so a Bronze Sword might hit like a Crimson Saber.
 -- Prices stay, so a cheap shop sword can be strong.
@@ -1653,22 +1705,33 @@ local function shuffleGearPassives(plan, settings, tables)
             addPatch(plan, "equipment", slot.row, nil, slot.value, "passiveList", slot.index)
         end
         if byItem[slot.owner] == nil then
-            byItem[slot.owner] = { now = {}, was = {}, moved = false }
+            byItem[slot.owner] = { row = slot.row, ids = {}, now = {}, was = {}, moved = false }
             table.insert(order, slot.owner)
         end
         local item = byItem[slot.owner]
+        table.insert(item.ids, slot.value)
         table.insert(item.now, passiveName(slot.value))
         table.insert(item.was, passiveName(slot.original))
         item.moved = item.moved or slot.value ~= slot.original
     end
+    -- A moved piece's description would still name its old passives, so it
+    -- becomes a list of the new ones.
+    local gameNames, described = gamePassiveNames(tables), 0
     for _, id in ipairs(order) do
         local item = byItem[id]
         if item.moved then
             addSpoiler(plan, "Gear passives", string.format("%s: %s   (was %s)", itemName(id),
                 table.concat(item.now, ", "), table.concat(item.was, ", ")))
+            local names = {}
+            for i, passive in ipairs(item.ids) do
+                names[i] = gameNames[passive] or item.now[i]
+            end
+            addTextPatch(plan, "equipment", item.row, "Description", "Passives: " .. table.concat(names, ", ") .. ".")
+            described = described + 1
         end
     end
-    log(string.format("Gear passives: %d slots, %d changed, %d clashes left.", #slots, changed, clashes))
+    log(string.format("Gear passives: %d slots, %d changed, %d clashes left, %d descriptions rewritten.",
+        #slots, changed, clashes, described))
 end
 
 -- Within each unit, a resistance map's values trade places between its keys,
@@ -1680,7 +1743,7 @@ local function shuffleResistances(plan, settings, tables, field, categories, str
     local ok, err = pcall(function()
         for _, name in ipairs(sortedRowNames(tables.units)) do
             local row = tables.units:FindRow(name)
-            if categories[row.Category] then
+            if categories[row.Category] and not isItemCounterUnit(row) then
                 local entries = mapEntries(row[field])
                 if #entries >= 2 then
                     units = units + 1
@@ -1719,7 +1782,7 @@ local function shuffleEnemyPassives(plan, settings, tables)
     local slots = {}
     for _, name in ipairs(sortedRowNames(tables.units)) do
         local row = tables.units:FindRow(name)
-        if row.Category == ENEMY_CATEGORY then
+        if row.Category == ENEMY_CATEGORY and not isItemCounterUnit(row) then
             for i, id in ipairs(arrayItems(row.passiveSkillList)) do
                 if id > 0 then
                     table.insert(slots, { row = name, index = i, owner = name, unit = row.ID, kind = "enemy",
@@ -2120,6 +2183,13 @@ local function applyPatch(row, patch)
         target, key = target[key], patch.sub
     end
     local current = target[key]
+    if patch.text then
+        if current ~= nil and current:ToString() == patch.value then
+            return false
+        end
+        target[key] = FText(patch.value)
+        return true
+    end
     -- String fields (music cues) come back as FString objects.
     if type(patch.value) == "string" and current ~= nil and type(current) ~= "string" then
         local ok, text = pcall(function() return current:ToString() end)
@@ -2139,6 +2209,8 @@ local settings = readSettings()
 local plan, index
 local waitingFor
 local reportedErrors = {}
+-- Set when a text patch fails: the rest are skipped, and it isn't an error.
+local textPatchesOff = false
 -- What Status.txt reports: waiting, applied or error, the most field changes
 -- one pass applied, how many fields failed, and the last error.
 local status = { state = "waiting", applied = 0, failures = 0, message = "", time = os.date("%Y-%m-%d %H:%M") }
@@ -2176,14 +2248,20 @@ end
 local function applyPlan()
     local changed, broken = 0, false
     for _, patch in ipairs(plan.patches) do
-        for _, dataTable in ipairs(index[patch.family][patch.row] or {}) do
+        for _, dataTable in ipairs((not (patch.text and textPatchesOff)) and index[patch.family][patch.row] or {}) do
             if not dataTable:IsValid() then
                 broken = true
             else
                 local row = dataTable:FindRow(patch.row)
                 if row ~= nil then
                     local ok, result = pcall(applyPatch, row, patch)
-                    if not ok then
+                    if not ok and patch.text then
+                        if not textPatchesOff then
+                            textPatchesOff = true
+                            log("Gear descriptions can't be rewritten (" .. tostring(result) ..
+                                "). Descriptions stay as they were; the spoiler log has the new passives.")
+                        end
+                    elseif not ok then
                         local where = patch.row .. "." .. tostring(patch.field or patch.array)
                         if reportOnce(patch.family .. where, "Failed on " .. where .. ": " .. tostring(result)) then
                             status.failures = status.failures + 1

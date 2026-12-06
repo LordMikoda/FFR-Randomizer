@@ -97,12 +97,14 @@ Borrowed moves work, but their animations can look odd on someone else.
 Gear and enemies (We must BECOME Chaos)
 ---------------------------------------
 - Gear stats: gear of one kind trades stat sets. Prices stay.
-- Gear passives: passives swap among weapons, armor or accessories.
+- Gear passives: passives swap among weapons, armor or accessories. A
+  changed piece's description should list its new passives (test).
 - Enemy weaknesses: each enemy's element weaknesses and resistances trade
   places, enemies and bosses alike.
 - Status resistances: regular enemies resist different ailments. Bosses
   keep theirs.
-- Enemy passives: passives swap among regular enemies. Bosses keep theirs.
+- Enemy passives: passives swap among regular enemies. Bosses keep theirs,
+  and Magic Pots keep the ones that make them take an item.
 - Encounter rate: Normal, Half or Double.
 
 We are Chaos

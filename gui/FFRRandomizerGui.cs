@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("FFR Randomizer")]
 [assembly: System.Reflection.AssemblyProduct("FFR Randomizer")]
-[assembly: System.Reflection.AssemblyVersion("1.0.4.0")]
+[assembly: System.Reflection.AssemblyVersion("1.0.5.0")]
 
 namespace FFRRandomizerGui
 {
@@ -153,7 +153,7 @@ namespace FFRRandomizerGui
     static class Game
     {
         // Kept in step with MOD_VERSION in the mod's main.lua.
-        public const string AppVersion = "1.0.4";
+        public const string AppVersion = "1.0.5b";
         // The oldest mod this app's Randomizer File fully works with. The
         // portable app can update without Setup while the mod is at least
         // this; raise it when the file format or the mod's options change.
@@ -324,8 +324,10 @@ namespace FFRRandomizerGui
         // isn't a version counts as the same.
         public static int CompareVersions(string a, string b)
         {
+            // A test build's letter (1.0.5b) is dropped, so it compares as 1.0.5.
             Version va, vb;
-            if (!Version.TryParse(a, out va) || !Version.TryParse(b, out vb))
+            if (!Version.TryParse(Regex.Replace(a ?? "", "[^0-9.]", ""), out va) ||
+                !Version.TryParse(Regex.Replace(b ?? "", "[^0-9.]", ""), out vb))
             {
                 return 0;
             }

@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $folders = "mod", "gui", "installer", "tools", "art"
-$files = "release\README.txt"
+$files = "release\README.txt", "release\README-ModOnly.txt"
 $skip = '\\gui\\build\\|\\Randomizer\.txt$|\\Spoiler_[^\\]*$'
 
 # Clear what the mirror owns, so deleted files go too.

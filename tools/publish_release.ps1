@@ -3,9 +3,11 @@
 # release with the zip and release/notes-<version>.md. Writes a log to
 # release/<version>/publish.log with the zip's size and SHA-256.
 # Run: powershell -ExecutionPolicy Bypass -File tools/publish_release.ps1 -Version 1.0.2
+# -Prerelease marks it a pre-release, so the last full release stays "Latest".
 param(
     [Parameter(Mandatory)] [string]$Version,
-    [string]$Repo = "D:\AI Stuff\Repos\FFR-Randomizer"
+    [string]$Repo = "D:\AI Stuff\Repos\FFR-Randomizer",
+    [switch]$Prerelease
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -39,7 +41,8 @@ git -C $Repo tag "v$Version"
 git -C $Repo push -q origin "v$Version"
 if ($LASTEXITCODE -ne 0) { throw "Pushing tag v$Version failed" }
 
-& $gh release create "v$Version" $zip --repo LordMikoda/FFR-Randomizer --title "FFR Randomizer $Version" --notes-file $notes --verify-tag --latest
+$kind = if ($Prerelease) { "--prerelease" } else { "--latest" }
+& $gh release create "v$Version" $zip --repo LordMikoda/FFR-Randomizer --title "FFR Randomizer $Version" --notes-file $notes --verify-tag $kind
 if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
 "released https://github.com/LordMikoda/FFR-Randomizer/releases/tag/v$Version" | Out-File $log -Append -Encoding utf8
 Get-Content $log

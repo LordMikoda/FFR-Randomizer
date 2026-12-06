@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("FFR Randomizer")]
 [assembly: System.Reflection.AssemblyProduct("FFR Randomizer")]
-[assembly: System.Reflection.AssemblyVersion("1.0.5.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
 
 namespace FFRRandomizerGui
 {
@@ -153,11 +153,11 @@ namespace FFRRandomizerGui
     static class Game
     {
         // Kept in step with MOD_VERSION in the mod's main.lua.
-        public const string AppVersion = "1.0.5b";
+        public const string AppVersion = "1.1.0b";
         // The oldest mod this app's Randomizer File fully works with. The
         // portable app can update without Setup while the mod is at least
         // this; raise it when the file format or the mod's options change.
-        public const string MinModVersion = "1.0.0";
+        public const string MinModVersion = "1.1.0";
         public const string SteamAppId = "3259780";
         public const string FolderName = "FINAL FANTASY RESONANCE";
         public const string ModPath = @"FFRS\Binaries\Win64\ue4ss\Mods\FFRRandomizer";
@@ -205,7 +205,16 @@ namespace FFRRandomizerGui
             "gil_rate={27}\n" +
             "mrp_rate={28}\n" +
             "# Music: off, shuffle (battle and field tracks each swap among themselves) or mixed (one pool)\n" +
-            "music={29}\n";
+            "music={29}\n" +
+            "# Open World: start on the airship with everyone and the whole world open. Find 8 Crystal Shards to\n" +
+            "# reach the Crystal Tower. Only for a New Game.\n" +
+            "open_world={30}\n" +
+            "# Open World only. How many Crystal Shards are hidden (1 to 20) and needed, everyone's starting level\n" +
+            "# (1 to 50), and whether signposts on the world map name places with a shard (on or off).\n" +
+            "shards_hidden={31}\n" +
+            "shards_needed={32}\n" +
+            "start_level={33}\n" +
+            "shard_hints={34}\n";
 
         // The keys of the on/off lines, in the template's order after the seed.
         public static readonly string[] ToggleKeys = {
@@ -395,6 +404,22 @@ namespace FFRRandomizerGui
         public int[] Rates = { 4, 4, 4 };
         // 0 off, 1 shuffle, 2 mixed.
         public int Music;
+        // Not one of the toggles: presets leave it alone.
+        public bool OpenWorld;
+        // Only matter with Open World on.
+        public int ShardsHidden = 12, ShardsNeeded = 8, StartLevel = 10;
+        public bool ShardHints = true;
+
+        // What presets leave alone: the reward rates and everything Open World.
+        public void KeepFrom(RunOptions other)
+        {
+            Rates = other.Rates;
+            OpenWorld = other.OpenWorld;
+            ShardsHidden = other.ShardsHidden;
+            ShardsNeeded = other.ShardsNeeded;
+            StartLevel = other.StartLevel;
+            ShardHints = other.ShardHints;
+        }
     }
 
     // The seed and every option in one line, such as FFR2-0631G07ZQZ-49353958654:
@@ -405,11 +430,15 @@ namespace FFRRandomizerGui
     // encounter rate, 25 and 26 the chest quantity, 27 and 28 kept for trapped
     // chests (always 0: the game's chest traps couldn't start a fight),
     // then six bits each for the EXP, Gil and MRP rates (quarter steps less 1),
-    // 47 and 48 the music mode (1.0.0); 49 is free. FFR1 (0.7.0) had 7
+    // 47 and 48 the music mode (1.0.0), 49 Open World (1.1.0). All 50 bits are
+    // taken. Open World codes are FFR3 (1.1.0): four more characters with the
+    // shards needed and hidden (5 bits each, less 1), the starting level (7 bits,
+    // less 1) and the hints switch (bit 17); bits 18 and 19 are free. FFR1 (0.7.0) had 7
     // characters and stopped at bit 26.
     static class SettingsCode
     {
-        public const int Format = 2;
+        public const int Format = 3;
+        public const int MaxShards = 20, MaxLevel = 50;
         public const int ToggleCount = 23;
         const string Digits = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
         const string Example = "Codes look like FFR2-0631G07ZQZ-49353958654.";
@@ -436,12 +465,35 @@ namespace FFRRandomizerGui
                 bits |= (long)(o.Rates[i] - 1) << (29 + 6 * i);
             }
             bits |= (long)o.Music << 47;
-            StringBuilder text = new StringBuilder("FFR" + Format + "-");
-            for (int i = 9; i >= 0; i--)
+            bits |= (o.OpenWorld ? 1L : 0L) << 49;
+            if (!o.OpenWorld)
             {
-                text.Append(Digits[(int)((bits >> (5 * i)) & 31)]);
+                return "FFR2-" + ToDigits(bits, 10) + "-" + o.Seed;
             }
-            return text.Append('-').Append(o.Seed).ToString();
+            long race = (o.ShardsNeeded - 1) | (o.ShardsHidden - 1) << 5 | (o.StartLevel - 1) << 10 | (o.ShardHints ? 1 : 0) << 17;
+            return "FFR3-" + ToDigits(bits, 10) + ToDigits(race, 4) + "-" + o.Seed;
+        }
+
+        static string ToDigits(long value, int count)
+        {
+            StringBuilder text = new StringBuilder();
+            for (int i = count - 1; i >= 0; i--)
+            {
+                text.Append(Digits[(int)((value >> (5 * i)) & 31)]);
+            }
+            return text.ToString();
+        }
+
+        // A whole number from a settings file, read the way the mod reads it.
+        static int Whole(Dictionary<string, string> values, string key, int fallback, int high)
+        {
+            double value;
+            if (!double.TryParse(Lookup(values, key), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out value))
+            {
+                return fallback;
+            }
+            return (int)Math.Max(1, Math.Min(high, Math.Floor(value)));
         }
 
         // A rate as the settings file writes it, the way the mod writes it: 1, 2.5, 0.25.
@@ -484,6 +536,13 @@ namespace FFRRandomizerGui
                 o.Rates[i] = values.ContainsKey(RateKeys[i]) ? RateSteps(values[RateKeys[i]]) : 4;
             }
             o.Music = Math.Max(0, Array.IndexOf(Musics, Lookup(values, "music").ToLowerInvariant()));
+            string open = Lookup(values, "open_world").ToLowerInvariant();
+            o.OpenWorld = open != "" && open != "off" && open != "false" && open != "0";
+            o.ShardsHidden = Whole(values, "shards_hidden", 12, MaxShards);
+            o.ShardsNeeded = Math.Min(o.ShardsHidden, Whole(values, "shards_needed", 8, MaxShards));
+            o.StartLevel = Whole(values, "start_level", 10, MaxLevel);
+            string hints = Lookup(values, "shard_hints").ToLowerInvariant();
+            o.ShardHints = hints != "off" && hints != "false" && hints != "0";
             return o;
         }
 
@@ -493,7 +552,7 @@ namespace FFRRandomizerGui
             return values.TryGetValue(key, out value) ? value : "";
         }
 
-        // Reads an FFR1 or FFR2 code. On failure, error says why.
+        // Reads an FFR1, FFR2 or FFR3 code. On failure, error says why.
         public static bool TryDecode(string code, out RunOptions o, out string error)
         {
             o = null;
@@ -511,13 +570,15 @@ namespace FFRRandomizerGui
                 error = "This code is from a newer FFR Randomizer (FFR" + format + "). Update the app to load it.";
                 return false;
             }
-            int length = format == 1 ? 7 : format == 2 ? 10 : 0;
+            int length = format == 1 ? 7 : format == 2 ? 10 : format == 3 ? 14 : 0;
             if (length == 0 || match.Groups[2].Value.Length != length)
             {
                 error = "That isn’t an FFR settings code. " + Example;
                 return false;
             }
-            long bits = 0;
+            // FFR3's last four characters are the race options, read on their own.
+            long bits = 0, race = 0;
+            int at = 0;
             foreach (char c in match.Groups[2].Value.ToUpperInvariant().Replace('O', '0').Replace('I', '1').Replace('L', '1'))
             {
                 int digit = Digits.IndexOf(c);
@@ -526,13 +587,20 @@ namespace FFRRandomizerGui
                     error = "That settings code has a letter codes never use (U). Check it was copied whole.";
                     return false;
                 }
-                bits = (bits << 5) + digit;
+                if (at++ < 10)
+                {
+                    bits = (bits << 5) + digit;
+                }
+                else
+                {
+                    race = (race << 5) + digit;
+                }
             }
             o = new RunOptions();
             o.Encounter = (int)((bits >> 23) & 3);
             o.Quantity = (int)((bits >> 25) & 3);
             int used = 27;
-            if (format == 2)
+            if (format >= 2)
             {
                 o.Traps = (int)((bits >> 27) & 3);
                 for (int i = 0; i < 3; i++)
@@ -540,9 +608,18 @@ namespace FFRRandomizerGui
                     o.Rates[i] = (int)((bits >> (29 + 6 * i)) & 63) + 1;
                 }
                 o.Music = (int)((bits >> 47) & 3);
-                used = 49;
+                o.OpenWorld = ((bits >> 49) & 1) == 1;
+                used = 50;
             }
-            if ((bits >> used) != 0 || o.Encounter > 2 || o.Quantity > 2 || o.Traps > 2 || o.Music > 2
+            if (format == 3)
+            {
+                o.ShardsNeeded = (int)(race & 31) + 1;
+                o.ShardsHidden = (int)((race >> 5) & 31) + 1;
+                o.StartLevel = (int)((race >> 10) & 127) + 1;
+                o.ShardHints = ((race >> 17) & 1) == 1;
+            }
+            if ((race >> 18) != 0 || o.ShardsHidden > MaxShards || o.ShardsNeeded > o.ShardsHidden || o.StartLevel > MaxLevel
+                || (bits >> used) != 0 || o.Encounter > 2 || o.Quantity > 2 || o.Traps > 2 || o.Music > 2
                 || Math.Max(o.Rates[0], Math.Max(o.Rates[1], o.Rates[2])) > 40)
             {
                 o = null;
@@ -555,6 +632,75 @@ namespace FFRRandomizerGui
             }
             o.Seed = match.Groups[3].Value;
             return true;
+        }
+    }
+
+    // Every Randomizer File created, oldest first, in history.txt beside the
+    // app's settings: version, seed, time and settings code, tabs between.
+    class HistoryEntry
+    {
+        public string Version, Seed, Code;
+        public DateTime When;
+
+        public static string FilePath
+        {
+            get
+            {
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    @"FFRRandomizer\history.txt");
+            }
+        }
+
+        public static List<HistoryEntry> Load()
+        {
+            List<HistoryEntry> entries = new List<HistoryEntry>();
+            try
+            {
+                if (File.Exists(FilePath))
+                {
+                    foreach (string line in File.ReadAllLines(FilePath, Encoding.UTF8))
+                    {
+                        string[] parts = line.Split('\t');
+                        DateTime when;
+                        if (parts.Length >= 4 && DateTime.TryParseExact(parts[2], "yyyy-MM-dd HH:mm",
+                                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out when))
+                        {
+                            entries.Add(new HistoryEntry { Version = parts[0], Seed = parts[1], When = when, Code = parts[3] });
+                        }
+                    }
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+            return entries;
+        }
+
+        public static void Add(string version, RunOptions options, DateTime when)
+        {
+            string code = SettingsCode.Encode(options);
+            List<HistoryEntry> entries = Load();
+            // Saving the same file again isn't a new seed.
+            if (entries.Count > 0 && entries[entries.Count - 1].Code == code && entries[entries.Count - 1].Version == version)
+            {
+                return;
+            }
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                File.AppendAllText(FilePath, string.Join("\t", new[] { version, options.Seed,
+                    when.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture), code }) + "\r\n",
+                    new UTF8Encoding(false));
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
     }
 
@@ -1619,6 +1765,10 @@ namespace FFRRandomizerGui
         readonly ToggleSwitch fullStrengthToggle = new ToggleSwitch();
         readonly ToggleSwitch shopsAnythingToggle = new ToggleSwitch();
         readonly ToggleSwitch storyItemsToggle = new ToggleSwitch();
+        readonly ToggleSwitch openWorldToggle = new ToggleSwitch();
+        readonly ToggleSwitch hintsToggle = new ToggleSwitch();
+        // Shards hidden, shards needed, starting level.
+        readonly MenuSlider[] raceBars = new MenuSlider[3];
         readonly RadioButton[] encounterButtons = new RadioButton[3];
         readonly string[] encounterValues = { "normal", "half", "double" };
         readonly Label encounterHelp = new MenuLabel();
@@ -1716,7 +1866,7 @@ namespace FFRRandomizerGui
             ActiveControl = createButton;
         }
 
-        // The three tabs. NEW marks what this version added.
+        // The tabs. CreateFile counts on Chaos being the third. NEW marks what this version added.
         void BuildTabs()
         {
             OptionTab light = AddTab("We Are the Light");
@@ -1766,6 +1916,16 @@ namespace FFRRandomizerGui
                 Row("Shops sell anything", "Any item with a price can turn up in any shop.", shopsAnythingToggle),
                 Row("Story items in the shuffle", "Key and quest items move too. Can softlock the story.", storyItemsToggle))));
 
+            OptionTab open = AddTab("Open World");
+            open.Wide.Add(BuildSection(false, y => AddNote("Start on the airship with everyone, and go anywhere. Find enough Crystal " +
+                "Shards to open the Crystal Tower, then finish the game. Only for a New Game.", y)));
+            hintsToggle.On = true;
+            open.Left.Add(BuildSection(y => AddToggles(open, "Open World", y,
+                Row("Open World", "Enemies scale down to your party. Major towns are open.", openWorldToggle),
+                Row("Shard hints", "Signposts on the world map name places that hide a shard.", hintsToggle))));
+            open.Right.Add(BuildSection(BuildRace));
+
+            openWorldToggle.Changed += delegate { UpdateOptions(); };
             abilitiesToggle.Changed += delegate { UpdateOptions(); };
             movesToggle.Changed += delegate { UpdateOptions(); };
             characterFinishersToggle.Changed += delegate { UpdateOptions(); };
@@ -2011,7 +2171,7 @@ namespace FFRRandomizerGui
         }
 
         // The tabs share the strip window's width in these proportions.
-        static readonly int[] TabWidths = { 220, 280, 190 };
+        static readonly int[] TabWidths = { 220, 280, 190, 190 };
 
         void LayOutTabButtons(float s, int width)
         {
@@ -2171,11 +2331,13 @@ namespace FFRRandomizerGui
         int BuildSeed(int y)
         {
             AddHeading("Seed", y);
-            AddInput(seedBox, Pad, y + 22, 412, Theme.Mono(12f));
+            AddInput(seedBox, Pad, y + 22, 304, Theme.Mono(12f));
             seedBox.AccessibleName = "Seed";
             seedBox.MaxLength = 40;
             seedBox.TextChanged += delegate { ClearSaved(); };
-            MenuButton randomButton = MakeButton("Random", Pad + 420, y + 22, 100, 44);
+            MenuButton historyButton = MakeButton("History", Pad + 420, y + 22, 100, 44);
+            historyButton.Click += delegate { ShowHistory(); };
+            MenuButton randomButton = MakeButton("Random", Pad + 312, y + 22, 100, 44);
             randomButton.Click += delegate { seedBox.Text = NewSeed(); };
             AddLabel("Share the settings code below so others get the same game.", Pad, y + 72, ContentWidth,
                 Theme.Ui(9.5f, FontStyle.Regular), Theme.Muted);
@@ -2281,7 +2443,7 @@ namespace FFRRandomizerGui
         {
             RunOptions o = Preset(which);
             o.Seed = seedBox.Text.Trim();
-            o.Rates = CurrentOptions().Rates;
+            o.KeepFrom(CurrentOptions());
             ApplyOptions(o);
             ShowSaved(PresetNames[which] + " set. Press Create Randomizer File to save it." +
                 (which == 2 ? " This run may be unwinnable." : ""), which != 2);
@@ -2360,6 +2522,68 @@ namespace FFRRandomizerGui
             return y + 22 + 3 * 64 + 34;
         }
 
+        static readonly string[] RaceNames = { "Shards hidden", "Shards needed", "Starting level" };
+        static readonly int[] RaceDefaults = { 12, 8, 10 };
+
+        // Three slider rows, each with a button back to its default.
+        int BuildRace(int y)
+        {
+            Card card = AddToggleCard("Race options", y, 3);
+            for (int i = 0; i < 3; i++)
+            {
+                int which = i, top = i * 64;
+                Label name = new MenuLabel();
+                name.Text = RaceNames[i];
+                name.Font = Theme.Ui(12f, FontStyle.Bold);
+                name.ForeColor = Theme.Text;
+                name.SetBounds(38, top + 19, 140, 26);
+                MenuSlider bar = new MenuSlider();
+                bar.Maximum = i == 2 ? SettingsCode.MaxLevel : SettingsCode.MaxShards;
+                bar.Minimum = 1;
+                bar.Value = RaceDefaults[i];
+                bar.SmallChange = 1;
+                bar.LargeChange = 5;
+                bar.AccessibleName = RaceNames[i];
+                bar.SetBounds(178, top + 16, ContentWidth - 178 - 44 - 8 - 44 - 8, 32);
+                HandCursor.Attach(bar, card, i);
+                bar.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                Label value = new MenuLabel();
+                value.Font = Theme.Mono(11f);
+                value.ForeColor = Theme.Text;
+                value.TextAlign = ContentAlignment.MiddleRight;
+                value.SetBounds(ContentWidth - 44 - 8 - 44, top + 18, 44, 28);
+                value.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                value.Text = RaceDefaults[i].ToString();
+                MenuButton reset = new MenuButton();
+                reset.Text = RaceDefaults[i].ToString();
+                reset.AccessibleName = "Reset " + RaceNames[i] + " to " + RaceDefaults[i];
+                reset.Font = Theme.Ui(9.5f, FontStyle.Bold);
+                reset.SetBounds(ContentWidth - 44, top + 16, 44, 32);
+                reset.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                reset.Click += delegate { raceBars[which].Value = RaceDefaults[which]; };
+                raceBars[i] = bar;
+                bar.ValueChanged += delegate
+                {
+                    value.Text = raceBars[which].Value.ToString();
+                    // Whichever moves pulls the other along: never more needed than hidden.
+                    if (which == 0 && raceBars[1].Value > raceBars[0].Value)
+                    {
+                        raceBars[1].Value = raceBars[0].Value;
+                    }
+                    else if (which == 1 && raceBars[0].Value < raceBars[1].Value)
+                    {
+                        raceBars[0].Value = raceBars[1].Value;
+                    }
+                    ClearSaved();
+                };
+                card.Controls.Add(name);
+                card.Controls.Add(bar);
+                card.Controls.Add(value);
+                card.Controls.Add(reset);
+            }
+            return y + 22 + 3 * 64 + 20;
+        }
+
         int BuildShuffles(int y)
         {
             Card card = AddToggleCard("Shuffles", y, 5);
@@ -2432,6 +2656,7 @@ namespace FFRRandomizerGui
             mixCharactersToggle.Enabled = movesToggle.On || characterFinishersToggle.On;
             // Fully random stats replaces the budget shuffle.
             statsToggle.Enabled = !randomStatsToggle.On;
+            hintsToggle.Enabled = openWorldToggle.On;
             UpdateCounts();
         }
 
@@ -2693,6 +2918,14 @@ namespace FFRRandomizerGui
             o.Encounter = Picked(encounterButtons);
             o.Quantity = Picked(quantityButtons);
             o.Music = Picked(musicButtons);
+            o.OpenWorld = openWorldToggle.On;
+            o.ShardHints = hintsToggle.On;
+            if (raceBars[2] != null)
+            {
+                o.ShardsHidden = raceBars[0].Value;
+                o.ShardsNeeded = raceBars[1].Value;
+                o.StartLevel = raceBars[2].Value;
+            }
             for (int i = 0; i < 3; i++)
             {
                 o.Rates[i] = rateBars[i] == null ? 4 : rateBars[i].Value;
@@ -2712,6 +2945,8 @@ namespace FFRRandomizerGui
             encounterButtons[o.Encounter].Checked = true;
             quantityButtons[o.Quantity].Checked = true;
             musicButtons[o.Music].Checked = true;
+            openWorldToggle.On = o.OpenWorld;
+            SetRace(o);
             for (int i = 0; i < 3; i++)
             {
                 rateBars[i].Value = o.Rates[i];
@@ -2722,6 +2957,16 @@ namespace FFRRandomizerGui
             UpdateChoices();
             UpdateCounts();
             UpdateCode();
+        }
+
+        void SetRace(RunOptions o)
+        {
+            hintsToggle.On = o.ShardHints;
+            raceBars[0].Value = o.ShardsHidden;
+            raceBars[1].Value = o.ShardsNeeded;
+            // Again, in case the old needed count pulled hidden up.
+            raceBars[0].Value = o.ShardsHidden;
+            raceBars[2].Value = o.StartLevel;
         }
 
         void UpdateCode()
@@ -3007,6 +3252,9 @@ namespace FFRRandomizerGui
             PickChoice(values, "chest_quantity", quantityValues, quantityButtons);
             PickChoice(values, "encounter_rate", encounterValues, encounterButtons);
             PickChoice(values, "music", musicValues, musicButtons);
+            openWorldToggle.On = Flag(values, "open_world", false);
+            SetRace(SettingsCode.FromValues(values));
+            UpdateOptions();
             for (int i = 0; i < 3; i++)
             {
                 string rate;
@@ -3082,6 +3330,15 @@ namespace FFRRandomizerGui
             {
                 return;
             }
+            // Only when it's newly on, so remaking an Open World file doesn't nag.
+            if (openWorldToggle.On && !Flag(Game.ReadSettings(gameDir), "open_world", false) && MessageBox.Show(this,
+                    "Open World is for a New Game. Playing an ordinary save while it\u2019s on can break that save\u2019s story.\n\n" +
+                    "Your saves are safe as long as you don\u2019t load and play them. To go back to one, make a new " +
+                    "Randomizer File with Open World off.\n\nCreate the Open World file?",
+                    "Open World needs a New Game", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            {
+                return;
+            }
             string seed = seedBox.Text.Trim();
             if (seed == "")
             {
@@ -3109,7 +3366,15 @@ namespace FFRRandomizerGui
                     values.Add(SettingsCode.RateText(rateBars[i].Value));
                 }
                 values.Add(musicValues[Picked(musicButtons)]);
+                values.Add(Game.OnOff(openWorldToggle.On));
+                foreach (MenuSlider bar in raceBars)
+                {
+                    values.Add(bar.Value.ToString());
+                }
+                values.Add(Game.OnOff(hintsToggle.On));
+                NoteCurrentFile();
                 Game.WriteSettings(gameDir, values.ToArray());
+                HistoryEntry.Add(Game.AppVersion, CurrentOptions(), DateTime.Now);
                 GuiConfig.SaveGameDir(gameDir);
                 RefreshStatus();
                 ShowSaved("Randomizer File saved. Start the game and begin a New Game. Keep this file for the whole playthrough.", true);
@@ -3124,6 +3389,52 @@ namespace FFRRandomizerGui
             }
         }
 
+        // Keeps the Randomizer File in place now in the history, if it was made
+        // before there was one.
+        void NoteCurrentFile()
+        {
+            string path = gameDir == "" ? "" : Game.SettingsFile(gameDir);
+            if (path == "" || !File.Exists(path))
+            {
+                return;
+            }
+            RunOptions options = SettingsCode.FromValues(Game.ReadSettings(gameDir));
+            string code = SettingsCode.Encode(options);
+            if (options.Seed == "" || HistoryEntry.Load().Exists(entry => entry.Code == code))
+            {
+                return;
+            }
+            // Only the game's own report says which version the file was used with.
+            Dictionary<string, string> status = Game.ReadValues(Game.StatusFile(gameDir));
+            string version, seed;
+            bool known = status.TryGetValue("version", out version) & status.TryGetValue("seed", out seed) && seed == options.Seed;
+            HistoryEntry.Add(known ? version : "older", options, File.GetLastWriteTime(path));
+        }
+
+        void ShowHistory()
+        {
+            NoteCurrentFile();
+            List<HistoryEntry> entries = HistoryEntry.Load();
+            entries.Sort((a, b) => a.When.CompareTo(b.When));
+            using (HistoryForm form = new HistoryForm(entries))
+            {
+                if (form.ShowDialog(this) != DialogResult.OK || form.Picked == null)
+                {
+                    return;
+                }
+                RunOptions o;
+                string error;
+                if (!SettingsCode.TryDecode(form.Picked.Code, out o, out error))
+                {
+                    ShowSaved(error, false);
+                    return;
+                }
+                ApplyOptions(o);
+                ShowSaved("Loaded seed " + o.Seed + ". Press Create Randomizer File to save it." +
+                    (form.Picked.Version == Game.AppVersion ? "" : " It\u2019s from another version, so it may shuffle differently."), true);
+            }
+        }
+
         void OpenSpoiler()
         {
             string seed = seedBox.Text.Trim();
@@ -3134,6 +3445,97 @@ namespace FFRRandomizerGui
                 return;
             }
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+    }
+
+    // The list of seeds made before, newest first. DialogResult.OK means Load.
+    class HistoryForm : Form
+    {
+        readonly ListBox list = new ListBox();
+        readonly List<HistoryEntry> entries;
+
+        public HistoryEntry Picked
+        {
+            get { return list.SelectedIndex < 0 ? null : entries[list.SelectedIndex]; }
+        }
+
+        public HistoryForm(List<HistoryEntry> history)
+        {
+            entries = history;
+            entries.Reverse();
+            Text = "Seed history";
+            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleDimensions = new SizeF(96f, 96f);
+            ClientSize = new Size(700, 420);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = Theme.Ground;
+            ForeColor = Theme.Text;
+
+            Label heading = new Label();
+            heading.Text = Line("VERSION", "SEED", "CREATED", "");
+            heading.Font = Theme.Mono(10.5f);
+            heading.ForeColor = Theme.Accent;
+            heading.SetBounds(22, 16, 660, 22);
+            list.Font = Theme.Mono(10.5f);
+            list.BackColor = Theme.Field;
+            list.ForeColor = Theme.Text;
+            list.BorderStyle = BorderStyle.FixedSingle;
+            list.IntegralHeight = false;
+            list.SetBounds(20, 42, 660, 310);
+            list.AccessibleName = "Seeds made before";
+            foreach (HistoryEntry entry in entries)
+            {
+                RunOptions options;
+                string error;
+                bool open = SettingsCode.TryDecode(entry.Code, out options, out error) && options.OpenWorld;
+                list.Items.Add(Line(entry.Version, entry.Seed, entry.When.ToString("MMM d, yyyy h:mm tt"), open ? "Open World" : ""));
+            }
+            if (list.Items.Count > 0)
+            {
+                list.SelectedIndex = 0;
+            }
+            list.DoubleClick += delegate { if (Picked != null) DialogResult = DialogResult.OK; };
+
+            MenuButton load = AddButton("Load", 20, 120);
+            load.DialogResult = DialogResult.OK;
+            MenuButton copy = AddButton("Copy code", 152, 140);
+            copy.Click += delegate
+            {
+                try
+                {
+                    Clipboard.SetText(Picked.Code);
+                    copy.Text = "Copied";
+                }
+                catch (ExternalException)
+                {
+                    copy.Text = "Try again";
+                }
+            };
+            list.SelectedIndexChanged += delegate { copy.Text = "Copy code"; };
+            load.Enabled = copy.Enabled = list.Items.Count > 0;
+            MenuButton close = AddButton("Close", 560, 120);
+            close.DialogResult = DialogResult.Cancel;
+            AcceptButton = load;
+            CancelButton = close;
+            Controls.Add(heading);
+            Controls.Add(list);
+        }
+
+        static string Line(string version, string seed, string when, string note)
+        {
+            return string.Format("{0,-9}{1,-18}{2,-24}{3}", version, seed, when, note);
+        }
+
+        MenuButton AddButton(string text, int x, int width)
+        {
+            MenuButton button = new MenuButton();
+            button.Text = text;
+            button.SetBounds(x, 364, width, 40);
+            Controls.Add(button);
+            return button;
         }
     }
 

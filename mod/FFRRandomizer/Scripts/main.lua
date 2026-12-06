@@ -3,7 +3,7 @@
 -- applies it in memory. Nothing on disk in the game changes, and removing this
 -- folder undoes everything.
 
-local MOD_VERSION = "1.0.5b"
+local MOD_VERSION = "1.1.0b"
 local LOG_PREFIX = "[FFRRandomizer] "
 local CHECK_INTERVAL_MS = 3000
 
@@ -42,6 +42,8 @@ if not hasChaosData or type(CHAOS_DATA) ~= "table" then
     CHAOS_DATA = { elements = {}, statuses = {}, stats = {}, passives = {} }
 end
 
+local hasOpenWorld, openWorldSetup = pcall(require, "OpenWorld")
+
 local TABLES = {
     chests = "/Game/Datatable/Map/Gimmick/TreasureBox/CDT_MapGimmickTreasureBox.CDT_MapGimmickTreasureBox",
     units = "/Game/Datatable/Unit/DT_UnitParameter.DT_UnitParameter",
@@ -63,7 +65,9 @@ local TABLES = {
 -- Tables only some options need, by the setting that needs them.
 local NEEDED_BY = {
     playables = function(settings) return settings.swapGear end,
-    maps = function(settings) return settings.encounterRate ~= "normal" or settings.music ~= "off" end,
+    maps = function(settings)
+        return settings.encounterRate ~= "normal" or settings.music ~= "off" or settings.openWorld
+    end,
     battleGroups = function(settings) return settings.enemies or settings.bosses or settings.music ~= "off" end,
     difficulty = function(settings) return settings.expRate ~= 1 or settings.gilRate ~= 1 or settings.mrpRate ~= 1 end,
 }
@@ -246,6 +250,15 @@ gil_rate=%s
 mrp_rate=%s
 # Music: off, shuffle (battle and field tracks each swap among themselves) or mixed (one pool)
 music=%s
+# Open World: start on the airship with everyone and the whole world open. Find 8 Crystal Shards to
+# reach the Crystal Tower. Only for a New Game.
+open_world=%s
+# Open World only. How many Crystal Shards are hidden (1 to 20) and needed, everyone's starting level
+# (1 to 50), and whether signposts on the world map name places with a shard (on or off).
+shards_hidden=%s
+shards_needed=%s
+start_level=%s
+shard_hints=%s
 ]]
 
 local function trim(text)
@@ -284,7 +297,9 @@ local function writeSettings(settings)
         onOff(settings.statusResists), onOff(settings.enemyPassives), settings.encounterRate,
         onOff(settings.randomStats), onOff(settings.swapGear), onOff(settings.fullStrength),
         onOff(settings.shopsAnything), onOff(settings.storyItems), settings.chestQuantity,
-        rateText(settings.expRate), rateText(settings.gilRate), rateText(settings.mrpRate), settings.music))
+        rateText(settings.expRate), rateText(settings.gilRate), rateText(settings.mrpRate), settings.music,
+        onOff(settings.openWorld), settings.shardsHidden, settings.shardsNeeded, settings.startLevel,
+        onOff(settings.shardHints)))
     file:close()
 end
 
@@ -304,6 +319,10 @@ local function readSettings()
     local function flag(key, default)
         local value = (values[key] or default):lower()
         return value ~= "off" and value ~= "false" and value ~= "0"
+    end
+
+    local function whole(key, default, low, high)
+        return math.max(low, math.min(high, math.floor(tonumber(values[key] or default) or default)))
     end
 
     -- Everything after visions came later, so a file without the line keeps it off.
@@ -338,7 +357,13 @@ local function readSettings()
         gilRate = readRate(values.gil_rate, "gil_rate"),
         mrpRate = readRate(values.mrp_rate, "mrp_rate"),
         music = (values.music or "off"):lower(),
+        openWorld = flag("open_world", "off"),
+        shardsHidden = whole("shards_hidden", 12, 1, 20),
+        shardsNeeded = whole("shards_needed", 8, 1, 20),
+        startLevel = whole("start_level", 10, 1, 50),
+        shardHints = flag("shard_hints", "on"),
     }
+    settings.shardsNeeded = math.min(settings.shardsNeeded, settings.shardsHidden)
     if not MUSIC_MODES[settings.music] then
         log("Unknown music '" .. settings.music .. "', using off.")
         settings.music = "off"
@@ -371,8 +396,10 @@ end
 -- encounter rate, 25 and 26 the chest quantity, 27 and 28 kept for trapped
 -- chests (always 0; the game's chest traps couldn't start a fight), then
 -- six bits each for the EXP, Gil and MRP rates as quarter steps above 0.25
--- (1x is 3), 47 and 48 the music mode (1.0.0). Bit 49 is free. FFR1 (0.7.0)
--- had 7 characters and no traps or rates.
+-- (1x is 3), 47 and 48 the music mode (1.0.0), 49 Open World (1.1.0). All 50
+-- bits are taken. Open World codes are FFR3: four more characters with the
+-- shards needed and hidden (5 bits each, less 1), the starting level (7 bits,
+-- less 1) and the hints switch (bit 17); bits 18 and 19 are free. FFR1 (0.7.0) had 7 characters and no traps or rates.
 
 local CODE_TOGGLES = {
     "items", "shops", "visions", "enemies", "bosses",
@@ -397,13 +424,21 @@ local function settingsCode(settings)
     for i, rate in ipairs({ settings.expRate, settings.gilRate, settings.mrpRate }) do
         bits = bits | (math.floor(rate * 4 + 0.5) - 1) << (29 + 6 * (i - 1))
     end
-    bits = bits | (CODE_MUSIC[settings.music] << 47)
-    local chars = {}
-    for i = 9, 0, -1 do
-        local digit = (bits >> (5 * i)) & 31
-        table.insert(chars, CODE_DIGITS:sub(digit + 1, digit + 1))
+    bits = bits | (CODE_MUSIC[settings.music] << 47) | ((settings.openWorld and 1 or 0) << 49)
+    local function digits(value, count)
+        local chars = {}
+        for i = count - 1, 0, -1 do
+            local digit = (value >> (5 * i)) & 31
+            table.insert(chars, CODE_DIGITS:sub(digit + 1, digit + 1))
+        end
+        return table.concat(chars)
     end
-    return "FFR2-" .. table.concat(chars) .. "-" .. settings.seed
+    if settings.openWorld then
+        local race = (settings.shardsNeeded - 1) | (settings.shardsHidden - 1) << 5 | (settings.startLevel - 1) << 10
+            | (settings.shardHints and 1 or 0) << 17
+        return "FFR3-" .. digits(bits, 10) .. digits(race, 4) .. "-" .. settings.seed
+    end
+    return "FFR2-" .. digits(bits, 10) .. "-" .. settings.seed
 end
 
 -- Seeded random numbers -----------------------------------------------------
@@ -1985,7 +2020,54 @@ local function shuffleMusic(plan, settings, tables)
         settings.music, #battles, #fields, #distinct(battles), #distinct(fields)))
 end
 
-local SPOILER_SECTIONS = { "Visions", "Vision abilities", "Finishers", "Characters", "Character stats",
+-- The name the game shows for a map, such as Mitra, or nil when it has none.
+local placeNames
+local function placeName(mapId)
+    if placeNames == nil then
+        local maps = findTable(TABLES.maps)
+        if maps == nil then
+            return nil
+        end
+        placeNames = {}
+        local groups = {}
+        for _, rowName in ipairs(sortedRowNames(maps)) do
+            local row = maps:FindRow(rowName)
+            pcall(function()
+                local text = row.Name:ToString()
+                if not text:match("%S") and #row.nameList > 0 then
+                    text = row.nameList[1]:ToString()
+                end
+                groups[row.ID] = row.GroupId
+                if text:match("%S") then
+                    placeNames[row.ID] = trim((text:gsub("%s+", " ")))
+                end
+            end)
+        end
+        -- A part of a place takes the whole place's name.
+        for id, group in pairs(groups) do
+            if placeNames[id] == nil and group ~= id then
+                placeNames[id] = placeNames[group]
+            end
+        end
+    end
+    return placeNames[mapId]
+end
+
+-- Spoiler sections whose lines start with a chest's row name. The place goes
+-- in front as the file is written, so the game's language never changes the
+-- seed check.
+local CHEST_SECTIONS = { ["Crystal Shards"] = true, Chests = true }
+
+local function withPlace(line)
+    local place
+    pcall(function()
+        local row = findTable(TABLES.chests):FindRow(line:match("^%S+"))
+        place = row ~= nil and placeName(row.mapId) or nil
+    end)
+    return place and string.format("%-32s %s", place, line) or line
+end
+
+local SPOILER_SECTIONS = { "Crystal Shards", "Visions", "Vision abilities", "Finishers", "Characters", "Character stats",
     "Gear types", "Gear stats", "Gear passives", "Bosses", "Enemies", "Enemy weaknesses", "Status resistances",
     "Enemy passives", "Encounter rate", "Rewards", "Music", "Chests", "Drops and steals", "Shops" }
 
@@ -2042,6 +2124,10 @@ local function writeSpoiler(plan, settings)
         onOff(settings.shopsAnything), onOff(settings.storyItems)))
     file:write(string.format("Rewards: EXP x%s   Gil x%s   MRP x%s   Music: %s\n", rateText(settings.expRate),
         rateText(settings.gilRate), rateText(settings.mrpRate), settings.music))
+    if settings.openWorld then
+        file:write(string.format("Open World: on   Crystal Shards: %d hidden, %d needed   Starting level: %d   Shard hints: %s\n",
+            settings.shardsHidden, settings.shardsNeeded, settings.startLevel, onOff(settings.shardHints)))
+    end
     if settings.enemies or settings.bosses then
         file:write("With enemies or bosses on, drops and steals stay with the spot: a unit's list below\n" ..
             "goes to whichever unit fights in its place.\n")
@@ -2050,12 +2136,22 @@ local function writeSpoiler(plan, settings)
         local lines = plan.spoiler[section]
         if lines ~= nil then
             file:write("\n== " .. section .. " ==\n")
+            if CHEST_SECTIONS[section] then
+                local placed = {}
+                for i, line in ipairs(lines) do
+                    placed[i] = withPlace(line)
+                end
+                lines = placed
+            end
             file:write((table.concat(lines, "\n"):gsub("\1([^\1]*)\1", unitDisplayName)), "\n")
         end
     end
     file:close()
     log("Spoiler log written to " .. path)
 end
+
+-- The Open World module, once set up; nil while the option is off.
+local openWorld
 
 local function buildPlan(settings)
     local tables = {}
@@ -2131,6 +2227,11 @@ local function buildPlan(settings)
     end
     if settings.music ~= "off" then
         shuffleMusic(plan, settings, tables)
+    end
+    if openWorld ~= nil then
+        openWorld.plan(plan, settings, tables, function(id)
+            return catalog[id] ~= nil and SHUFFLE_KINDS[catalog[id].kind] and not consumed[id]
+        end)
     end
     return plan
 end
@@ -2248,7 +2349,8 @@ end
 local function applyPlan()
     local changed, broken = 0, false
     for _, patch in ipairs(plan.patches) do
-        for _, dataTable in ipairs((not (patch.text and textPatchesOff)) and index[patch.family][patch.row] or {}) do
+        local skip = (patch.text and textPatchesOff) or (openWorld ~= nil and openWorld.holds(patch))
+        for _, dataTable in ipairs(not skip and index[patch.family][patch.row] or {}) do
             if not dataTable:IsValid() then
                 broken = true
             else
@@ -2278,6 +2380,24 @@ local function applyPlan()
         index = nil
     end
     return changed
+end
+
+if settings.openWorld then
+    -- Counts as a failed field, so the app shows it.
+    local function fail(key, message)
+        if reportOnce(key, message) then
+            status.failures = status.failures + 1
+            status.message = message
+            writeStatus()
+        end
+    end
+    if hasOpenWorld and type(openWorldSetup) == "function" then
+        openWorld = openWorldSetup({ settings = settings, placeName = placeName, log = log, fail = fail, newRng = newRng, addPatch = addPatch,
+            addSpoiler = addSpoiler, sortedRowNames = sortedRowNames, nameText = nameText, tableFamily = tableFamily })
+        pcall(openWorld.bindKeys)
+    else
+        fail("open world", "Open World's file is missing. Run Setup again. (" .. tostring(openWorldSetup) .. ")")
+    end
 end
 
 local function tick()
@@ -2313,6 +2433,9 @@ local function tick()
         status.applied = math.max(status.applied, changed)
         status.appliedAt = os.date("%Y-%m-%d %H:%M")
         writeStatus()
+    end
+    if openWorld ~= nil then
+        openWorld.tick()
     end
 end
 

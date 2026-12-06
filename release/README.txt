@@ -19,9 +19,10 @@ Install
    Create Randomizer File.
 3. Start the game and begin a New Game.
 
-The app sorts its options into three tabs: We Are the Light (the fair
-randomizer), We must BECOME Chaos (wilder, still finishable) and We are
-Chaos (no guard rails, with a warning before the file is made).
+The app sorts its options into four tabs: We Are the Light (the fair
+randomizer), We must BECOME Chaos (wilder, still finishable), We are Chaos
+(no guard rails, with a warning before the file is made) and Open World
+(beta, below).
 
 Presets set every switch in one click: WoL Mode (items, Visions and
 enemies), Dark Knight Mode (every shuffle that keeps the game's rules) and
@@ -49,14 +50,34 @@ Sharing and checking a run
 --------------------------
 The settings code under the seed holds the seed and every option in one
 line, such as FFR2-0631G07ZQZ-49353958654. Codes from 0.7.0 (FFR1) and
-0.8.0 still load. Copy sends it; Paste code loads a
-friend's code, then Create Randomizer File saves it.
+0.8.0 still load. With Open World on, codes start with FFR3 and need 1.1.0b
+or later. Copy sends it; Paste code loads a friend's code, then Create
+Randomizer File saves it.
+
+History, next to the seed, lists the files you've made, with version, seed
+and time, so you can load an old one again or copy its code.
 
 After the game starts, the status box at the bottom right shows whether it
 applied your file, how many changes it made and any errors, plus a seed
 check of four words. Two players with the same seed check have the same
 run. The box also says when the game is still on an older file and needs a
 restart.
+
+Open World (beta)
+-----------------
+Off by default. Only for a New Game: don't play an ordinary save while it's
+on, as that can break the save's story. To go back to one, make a new
+Randomizer File with Open World off and restart the game.
+
+The game starts on the airship with everyone in the party, the story done up
+to the end of Chapter 7 and the major towns open for fast travel. Enemies
+scale down to your level. Crystal Shards are hidden in chests around the
+world; find enough and the Crystal Tower opens, so you can finish the game.
+Ctrl+F8 brings the airship to you on the world map.
+- Shards hidden (1 to 20, 12 to start with) and Shards needed (8).
+- Starting level: 1 to 50 (10).
+- Shard hints: signposts on the world map name places that hide a shard.
+Don't change the seed or options mid-run: the shards would move.
 
 Enemies and bosses
 ------------------
@@ -125,7 +146,7 @@ Spoiler log
 -----------
 The game writes Spoiler_<seed>.txt into the FFRRandomizer mod folder the first
 time it starts with a seed. It lists where every item, shop slot and Vision
-went, which enemy and boss replaced which, each Vision's abilities and
+went (chests and Crystal Shards by place name), which enemy and boss replaced which, each Vision's abilities and
 finisher, each character's moves and stats, the gear and enemy changes,
 and which track replaced which. Open it from the app with Open spoiler log.
 

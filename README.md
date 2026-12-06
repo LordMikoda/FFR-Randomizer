@@ -9,6 +9,7 @@ It's a UE4SS Lua mod that changes the game's tables in memory while the game run
 **Download:** get `FFRRandomizer-<version>.zip` from [Releases](https://github.com/LordMikoda/FFR-Randomizer/releases).
 
 ## Features
+- **Open World (beta, off by default):** a New Game starts on the airship with everyone and the world open. Enemies scale down to your level; find enough hidden Crystal Shards to open the Crystal Tower. Signposts can hint at shards, and race options set the shard counts and starting level. Only for a New Game: playing an ordinary save with it on can break the save's story.
 - **Items:** chests, drops and steals swap places, so the overall mix of items stays the same. Key items, Tablet Shards and every item a quest or event needs stay where the game puts them.
 - **Chest quantity:** keep each chest's own count, or roll 1 to 9 or 1 to 50. Weapons, armor and accessories always stay at 1.
 - **Shops:** every shop keeps its categories and sells random items at the game's own prices. Quest items never show up in shops.
@@ -36,12 +37,12 @@ Keep the same Randomizer File for the whole playthrough. Uninstall from Windows 
 The zip also has `Portable/FFRRandomizer.exe`, the same app without an installer. It runs from anywhere once the mod is in the game, so you can update the app by swapping the exe instead of rerunning Setup. If the app says the installed mod is too old, run Setup once.
 
 ### Manual install
-Copy `mod/FFRRandomizer` into `FINAL FANTASY RESONANCE\FFRS\Binaries\Win64\ue4ss\Mods\`. Without the app, the mod picks a seed on first launch and writes it to `Randomizer.txt` in that folder; edit that file to change the seed or options (`items`, `shops`, `visions`, `enemies`, `bosses`, `abilities`, `mix_physical_magic`, `finishers`, `supports`, `character_moves`, `character_finishers`, `mix_character_moves`, `character_stats`, `gear_stats`, `gear_passives`, `enemy_weaknesses`, `status_resistances`, `enemy_passives`, `random_stats`, `swap_gear_types`, `full_strength`, `shops_sell_anything`, `story_items`: `on` or `off`; `encounter_rate`: `normal`, `half` or `double`; `chest_quantity`: `default`, `9` or `50`; `exp_rate`, `gil_rate`, `mrp_rate`: `0.25` to `10`; `music`: `off`, `shuffle` or `mixed`).
+Copy `mod/FFRRandomizer` into `FINAL FANTASY RESONANCE\FFRS\Binaries\Win64\ue4ss\Mods\`. Without the app, the mod picks a seed on first launch and writes it to `Randomizer.txt` in that folder; edit that file to change the seed or options (`items`, `shops`, `visions`, `enemies`, `bosses`, `abilities`, `mix_physical_magic`, `finishers`, `supports`, `character_moves`, `character_finishers`, `mix_character_moves`, `character_stats`, `gear_stats`, `gear_passives`, `enemy_weaknesses`, `status_resistances`, `enemy_passives`, `random_stats`, `swap_gear_types`, `full_strength`, `shops_sell_anything`, `story_items`: `on` or `off`; `encounter_rate`: `normal`, `half` or `double`; `chest_quantity`: `default`, `9` or `50`; `exp_rate`, `gil_rate`, `mrp_rate`: `0.25` to `10`; `music`: `off`, `shuffle` or `mixed`; `open_world` and `shard_hints`: `on` or `off`; `shards_hidden` and `shards_needed`: `1` to `20`; `start_level`: `1` to `50`).
 
 ## Repository
 | Folder | What's in it |
 |---|---|
-| `mod/FFRRandomizer` | The UE4SS mod. `Scripts/main.lua` builds and applies the seeded plan; `ItemNames.lua`, `EncounterGroups.lua`, `VisionAbilities.lua`, `CharacterMoves.lua` and `ChaosData.lua` are generated lookups. |
+| `mod/FFRRandomizer` | The UE4SS mod. `Scripts/main.lua` builds and applies the seeded plan; `OpenWorld.lua` is the Open World option; `ItemNames.lua`, `EncounterGroups.lua`, `VisionAbilities.lua`, `CharacterMoves.lua` and `ChaosData.lua` are generated lookups. |
 | `gui` | The app (WinForms, C# 5). `build.cmd` compiles it with the compiler that ships with .NET Framework 4.8, so nothing needs installing. |
 | `installer` | `FFRRandomizer-Setup.exe`, also built with the .NET Framework compiler. |
 | `tools` | `make_release.ps1` builds a release zip; `make_art.py` renders the icon and banners from `art/src` (Python, Playwright and Pillow); the Python scripts regenerate the Lua lookups from a data table export (not included). |

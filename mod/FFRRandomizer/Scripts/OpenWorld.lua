@@ -625,7 +625,9 @@ local function readOriginals(units)
         local row = units:FindRow(name)
         -- 299 to 304 are Magic Pots, which aren't fought.
         if CURVES[row.Category] and row.Level < FULL_STRENGTH and not (row.ID >= 299 and row.ID <= 304) then
-            local was = { category = row.Category, Level = row.Level }
+            -- A swapped-in boss may be in another category than the stats it took.
+            local category = api.statCategory(name)
+            local was = { category = CURVES[category] and category or row.Category, Level = row.Level }
             for _, field in ipairs(BALANCE_FIELDS) do
                 was[field] = row[field]
             end

@@ -3,7 +3,7 @@
 -- applies it in memory. Nothing on disk in the game changes, and removing this
 -- folder undoes everything.
 
-local MOD_VERSION = "1.1.0b"
+local MOD_VERSION = "1.1.1b"
 local LOG_PREFIX = "[FFRRandomizer] "
 local CHECK_INTERVAL_MS = 3000
 
@@ -72,7 +72,8 @@ local NEEDED_BY = {
     difficulty = function(settings) return settings.expRate ~= 1 or settings.gilRate ~= 1 or settings.mrpRate ~= 1 end,
 }
 -- Tables the plan can do without, the ones only the enemy and boss shuffles
--- need, and the ones only the Vision ability shuffle needs.
+-- need, and the ones only the Vision ability shuffle needs (gear passives read
+-- the passives' texts too).
 local OPTIONAL_TABLES = { questBoard = true }
 local ENEMY_TABLES = { unitDesign = true }
 local ABILITY_TABLES = { awakening = true, synchro = true, passives = true }
@@ -144,24 +145,33 @@ local MAGIC_POT_UNITS = { [299] = true, [300] = true, [301] = true, [302] = true
 -- battle events are named for the monster, so they likely drive its mechanics.
 -- Behemoth's first fight (9051, Ch8) can only be won through things that
 -- happen in that fight; moved elsewhere it couldn't be hurt (1.0.4 report).
+-- The last four call in later waves as battle groups of their own, which a
+-- boss from elsewhere might never trigger.
+local FIXED_BOSS_GROUPS = {
+    [9021] = true,  -- Leviathan
+    [9060] = true,  -- Antlion
+    [9051] = true,  -- Behemoth, first fight
+    [9012] = true,  -- the Hunger (Ch1), then group 9063
+    [9018] = true,  -- water cave boss (Ch3), then group 9066
+    [9027] = true,  -- Emperor of Zoldaad (Ch4), then groups 9077 and 9078
+    [9029] = true,  -- Lazarov (Ch4), then groups 9090 to 9092
+}
 local function isFixedBossGroup(id)
-    return (id >= 9922 and id <= 9999) or id == 9021 or id == 9060 or id == 9051
+    return (id >= 9922 and id <= 9999) or FIXED_BOSS_GROUPS[id] == true
 end
 
 -- Minions a boss calls in during its fight. The game spawns these from the
 -- boss's AI, by unit ID or through a battle group with no finish event, so
 -- the tables don't link them to the boss. When the boss is swapped, they go
 -- with it and are scaled by the same amount (scaleMinions).
--- Left out: minions that also start in a fight (Wave boss 2014/2018, the
--- Emperor's 2025, Mind Flayer's 2075), Father Bomb's Painy Bombs (157, a
--- normal enemy), and Gilgamesh's helpers (2092-2094, which fight is unknown).
+-- Left out: bosses that never move (FIXED_BOSS_GROUPS), Mind Flayer's 2075,
+-- which also start in its fight, Father Bomb's Painy Bombs (157, a normal
+-- enemy), and Gilgamesh's helpers (2092-2094, which fight is unknown).
 local BOSS_MINIONS = {
-    [113] = { 2004 },              -- ハンガー (Ch1): ハンガーVer2, group 9063
     [409] = { 2005, 2006 },        -- 天風のヴェリアス, Aether (Ch2): 天風の手先, 天風の守護
     [2063] = { 2077, 2078 },       -- Aether (Ch7): 天風の手先７章, 天風の守護７章
     [411] = { 2007 },              -- 水華のヴェリアス, Alluvion (Ch3): 水晶核, groups 9064-9065
     [2065] = { 2079 },             -- Alluvion (Ch7): 水晶核７章, groups 9120-9121
-    [415] = { 2029, 2030, 2031 },  -- ラザロフ (Ch4): his experiments, groups 9090-9092
     [447] = { 2022 },              -- マザーボム (Ch2): ボムグレート, group 2011 (by name and level)
     [453] = { 2088 },              -- シヴァ_BOSS: シヴァのエレメンタル, groups 9135-9137
 }
@@ -665,7 +675,7 @@ end
 -- earlier one, so two passes never fight over a field.
 
 local function newPlan()
-    return { patches = {}, patchIndex = {}, spoiler = {}, unitItems = {} }
+    return { patches = {}, patchIndex = {}, spoiler = {}, unitItems = {}, statCategory = {} }
 end
 
 local function addPatch(plan, family, row, field, value, array, index, sub)
@@ -925,21 +935,24 @@ local function shuffleVisions(plan, settings, tables, catalog)
     log(string.format("Visions: %d rewards shuffled.", #slots))
 end
 
--- The first unit row for each unit ID, its category and its size.
+-- The first unit row for each unit ID, its category, its size and whether it's
+-- a boss. Some bosses (Hell's Harley, the world map Strong Enemies) are in the
+-- Enemy category and only their IsBoss flag marks them.
 local function readUnits(tables)
-    local rowOf, category = {}, {}
+    local rowOf, category, isBoss = {}, {}, {}
     for _, name in ipairs(sortedRowNames(tables.units)) do
         local row = tables.units:FindRow(name)
         if rowOf[row.ID] == nil then
             rowOf[row.ID] = name
             category[row.ID] = row.Category
+            isBoss[row.ID] = row.Category == BOSS_CATEGORY or isTrue(row.IsBoss)
         end
     end
     local sizeOf = {}
     tables.unitDesign:ForEachRow(function(_, row)
         sizeOf[row.ID] = row.Size
     end)
-    return rowOf, category, sizeOf
+    return rowOf, category, sizeOf, isBoss
 end
 
 -- The swapped-in unit's row takes the replaced unit's spot fields: stats and
@@ -954,6 +967,10 @@ local function moveSpot(plan, settings, tables, rowOf, id, new)
             value = source[field]
         end
         addPatch(plan, "units", rowOf[new], field, value)
+    end
+    -- Open World scales stats along the curve of the unit they came from.
+    if not settings.fullStrength then
+        plan.statCategory[rowOf[new]] = source.Category
     end
 end
 
@@ -1104,7 +1121,7 @@ end
 -- have none) and isn't on the fixed list. A boss that also appears in any
 -- other battle stays out, so that battle keeps its stats.
 local function shuffleBosses(plan, settings, tables)
-    local rowOf, category, sizeOf = readUnits(tables)
+    local rowOf, _, sizeOf, isBoss = readUnits(tables)
 
     local fights, inFights, elsewhere, inRealFights = {}, {}, {}, {}
     for _, name in ipairs(sortedRowNames(tables.battleGroups)) do
@@ -1119,7 +1136,7 @@ local function shuffleBosses(plan, settings, tables)
             end
             local bossSlots = {}
             for i, id in ipairs(ids) do
-                if category[id] == BOSS_CATEGORY then
+                if isBoss[id] then
                     table.insert(bossSlots, i)
                 end
             end
@@ -1641,25 +1658,61 @@ local function isItemCounterUnit(row)
     return ok and found
 end
 
--- The game's own name for each passive, in the player's language, by ID.
--- Names the game leaves in Japanese fall back to the mod's English list.
-local function gamePassiveNames(tables)
-    local names = {}
-    if tables.passives == nil then
-        return names
+-- What gear says about each passive, by ID: the game's own description of its
+-- effect, in the player's language, ending in a full stop. A passive with no
+-- usable description gets its name. The game leaves some texts in Japanese in
+-- every language; unless it runs in a language written that way, those fall
+-- back too, in the end to the mod's English list. Also returns how many of
+-- the passives in wanted (a set of IDs) have a description.
+local function passiveTexts(tables, wanted)
+    local function read(row, field)
+        local ok, text = pcall(function() return row[field]:ToString() end)
+        text = ok and type(text) == "string" and trim((text:gsub("%s+", " "))) or ""
+        return text ~= "" and text or nil
     end
-    pcall(function()
+    local function isCjk(text)
+        return text:find("[\227-\233]") ~= nil
+    end
+
+    local rows, named, cjk = {}, 0, 0
+    if tables.passives ~= nil then
         tables.passives:ForEachRow(function(_, row)
-            local ok, text = pcall(function() return row.Name:ToString() end)
-            if ok and type(text) == "string" and text:match("%S") then
-                local japanese = text:find("[\227-\233]")
-                if not japanese or CHAOS_DATA.passives[row.ID] == nil then
-                    names[row.ID] = trim(text)
-                end
+            local entry = { id = row.ID, name = read(row, "Name"), description = read(row, "Description") }
+            table.insert(rows, entry)
+            if entry.name ~= nil then
+                named = named + 1
+                cjk = cjk + (isCjk(entry.name) and 1 or 0)
             end
         end)
-    end)
-    return names
+    end
+    local cjkGame = cjk * 2 > named
+    -- A { is a value the game fills in itself, which plain text would show raw.
+    local function usable(text)
+        return text ~= nil and (cjkGame or not isCjk(text)) and not text:find("{", 1, true)
+    end
+
+    local texts, described = {}, 0
+    for _, entry in ipairs(rows) do
+        if wanted[entry.id] then
+            local text = passiveName(entry.id)
+            if usable(entry.description) then
+                text = entry.description
+                described = described + 1
+            elseif usable(entry.name) then
+                text = entry.name
+            end
+            texts[entry.id] = text
+        end
+    end
+    for id in pairs(wanted) do
+        local text = texts[id] or passiveName(id)
+        -- 。, ！ and ？ end a sentence in Japanese and Chinese.
+        if not text:find("[%.!%?]$") and not text:find("\227\128\130$") and not text:find("\239\188[\129\159]$") then
+            text = text .. (cjkGame and "\227\128\130" or ".")
+        end
+        texts[id] = text
+    end
+    return texts, described
 end
 
 -- Gear of one kind (Great Swords, Robes and so on) with the same stat keys
@@ -1750,23 +1803,33 @@ local function shuffleGearPassives(plan, settings, tables)
         item.moved = item.moved or slot.value ~= slot.original
     end
     -- A moved piece's description would still name its old passives, so it
-    -- becomes a list of the new ones.
-    local gameNames, described = gamePassiveNames(tables), 0
+    -- becomes what the new ones do.
+    local wanted, passives = {}, 0
+    for _, slot in ipairs(slots) do
+        if not wanted[slot.value] then
+            wanted[slot.value] = true
+            passives = passives + 1
+        end
+    end
+    local texts, withEffect = passiveTexts(tables, wanted)
+    local described = 0
     for _, id in ipairs(order) do
         local item = byItem[id]
         if item.moved then
             addSpoiler(plan, "Gear passives", string.format("%s: %s   (was %s)", itemName(id),
                 table.concat(item.now, ", "), table.concat(item.was, ", ")))
-            local names = {}
+            local lines = {}
             for i, passive in ipairs(item.ids) do
-                names[i] = gameNames[passive] or item.now[i]
+                lines[i] = texts[passive]
             end
-            addTextPatch(plan, "equipment", item.row, "Description", "Passives: " .. table.concat(names, ", ") .. ".")
+            addTextPatch(plan, "equipment", item.row, "Description", table.concat(lines, " "))
             described = described + 1
         end
     end
     log(string.format("Gear passives: %d slots, %d changed, %d clashes left, %d descriptions rewritten.",
         #slots, changed, clashes, described))
+    log(string.format("Gear passive texts: %d of %d passives have an effect description, the rest show their name.",
+        withEffect, passives))
 end
 
 -- Within each unit, a resistance map's values trade places between its keys,
@@ -2159,7 +2222,7 @@ local function buildPlan(settings)
         tables[key] = findTable(path)
         local needed = not OPTIONAL_TABLES[key]
             and (settings.enemies or settings.bosses or not ENEMY_TABLES[key])
-            and (settings.abilities or not ABILITY_TABLES[key])
+            and (settings.abilities or not ABILITY_TABLES[key] or (key == "passives" and settings.gearPassives))
             and (settings.characterMoves or settings.characterFinishers or settings.characterStats
                 or settings.randomStats or not CHARACTER_TABLES[key])
             and (NEEDED_BY[key] == nil or NEEDED_BY[key](settings))
@@ -2393,7 +2456,8 @@ if settings.openWorld then
     end
     if hasOpenWorld and type(openWorldSetup) == "function" then
         openWorld = openWorldSetup({ settings = settings, placeName = placeName, log = log, fail = fail, newRng = newRng, addPatch = addPatch,
-            addSpoiler = addSpoiler, sortedRowNames = sortedRowNames, nameText = nameText, tableFamily = tableFamily })
+            addSpoiler = addSpoiler, sortedRowNames = sortedRowNames, nameText = nameText, tableFamily = tableFamily,
+            statCategory = function(rowName) return plan and plan.statCategory[rowName] end })
         pcall(openWorld.bindKeys)
     else
         fail("open world", "Open World's file is missing. Run Setup again. (" .. tostring(openWorldSetup) .. ")")

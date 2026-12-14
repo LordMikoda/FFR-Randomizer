@@ -87,7 +87,7 @@ bosses. Each swapped-in enemy or boss keeps its own abilities and takes the
 level, HP, stats, EXP, Gil, drops and steals of the one it replaced, so every
 fight plays and pays as before. Minions a moved boss calls in mid-fight
 change by as much as their boss did. Lose-on-purpose and multi-phase boss
-fights are not changed.
+fights, and those that call in later waves, are not changed.
 
 Vision abilities
 ----------------
@@ -119,7 +119,7 @@ Gear and enemies (We must BECOME Chaos)
 ---------------------------------------
 - Gear stats: gear of one kind trades stat sets. Prices stay.
 - Gear passives: passives swap among weapons, armor or accessories. A
-  changed piece's description should list its new passives (test).
+  changed piece's description says what its new passives do.
 - Enemy weaknesses: each enemy's element weaknesses and resistances trade
   places, enemies and bosses alike.
 - Status resistances: regular enemies resist different ailments. Bosses
